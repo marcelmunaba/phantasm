@@ -1,4 +1,6 @@
-# phantasm
+<h1>
+  <img alt="phantasm" src="assets/logo/phantasm-wordmark-dark.svg" width="260">
+</h1>
 
 MCP tool scanner - find the invisible intentions in your agent's tools.
 
