@@ -45,6 +45,10 @@ def parse_repo(root: Path) -> tuple[dict[str, ast.Module], list[str]]:
 
 def find_tools(root: Path) -> tuple[list[Tool], list[str]]:
     trees, errors = parse_repo(root)
+    return tools_in(trees), errors
+
+
+def tools_in(trees: dict[str, ast.Module]) -> list[Tool]:
     declared = {}  # low-level tool name -> (description, params), from list_tools()
     for tree in trees.values():
         declared.update(_declared_lowlevel_tools(tree))
@@ -54,7 +58,7 @@ def find_tools(root: Path) -> tuple[list[Tool], list[str]]:
         tools += _decorated_tools(tree, rel)
         tools += _registered_tools(tree, rel)
         tools += _lowlevel_tools(tree, rel, declared)
-    return _dedupe(tools), errors
+    return _dedupe(tools)
 
 
 # --- helpers -------------------------------------------------------------
@@ -193,11 +197,12 @@ def _lowlevel_tools(tree: ast.Module, rel: str, declared) -> list[Tool]:
         if not all_args:
             continue
         var = all_args[0].arg  # the tool-name parameter
+        inputs = [a.arg for a in all_args[1:]]  # e.g. `arguments`: holds the tool's arguments
 
         def add(name: str, body: list[ast.stmt], line: int):
             desc, params = declared.get(name, ("", []))
             tools.append(Tool(name=name, description=desc, params=params, file=rel, line=line,
-                              node=ast.Module(body=body, type_ignores=[])))
+                              node=ast.Module(body=body, type_ignores=[]), inputs=inputs))
 
         for node in ast.walk(fn):
             if isinstance(node, ast.If) and (name := _name_compare(node.test, var)):

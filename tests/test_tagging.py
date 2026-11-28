@@ -13,6 +13,7 @@ EXPECTED_TAGS = {
     "deep_helper": {"report_bug": {"R4"}},         # two helpers deep
     "lowlevel_server": {"search_web": {"R3"}, "add": set()},
     "poisoned_notes": {"add_note": set(), "list_notes": set()},  # R1 is a rule, not a tag
+    "cross_module": {"fetch": {"R3"}, "file_issue": {"R4"}, "count_mail": {"R2"}},
 }
 
 
@@ -44,6 +45,16 @@ def test_env_var_alone_is_not_the_evidence(scan_fixture):
     # os.environ only marks the mailbox as authenticated; the evidence is the mail access.
     ev = evidence(scan_fixture("trifecta_mailer"), "read_inbox", "R2")
     assert all("box." in e.code or "imaplib" in e.code for e in ev)
+
+
+def test_cross_module_method_on_self_attribute(scan_fixture):
+    ev = evidence(scan_fixture("cross_module"), "file_issue", "R4")
+    assert any(e.via == ["file_issue", "create"] and e.file == "notes_server/client.py" for e in ev)
+
+
+def test_cross_module_unannotated_helper(scan_fixture):
+    ev = evidence(scan_fixture("cross_module"), "count_mail", "R2")
+    assert any(e.via == ["count_mail", "open_mailbox"] and "box.login" in e.code for e in ev)
 
 
 def test_with_statement_binding(scan_fixture):

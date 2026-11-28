@@ -10,7 +10,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__, extract
+from . import __version__, extract, index, tagging
 from .model import ServerReport
 
 
@@ -18,8 +18,9 @@ def scan(path: str | Path) -> ServerReport:
     """Scan one server repo. Stages are filled in from M1 onward."""
     root = Path(path).resolve()
     report = ServerReport(server=root.name, path=str(root))
-    report.tools, report.errors = extract.find_tools(root)
-    # M2: tagging.tag_tools(report.tools, index.build(root))
+    trees, report.errors = extract.parse_repo(root)
+    report.tools = extract.tools_in(trees)
+    tagging.tag_tools(report.tools, index.build(root, trees))
     # M3: report.findings = rules.evaluate(report.tools)
     if not report.tools:
         report.errors.append("tools not found")
@@ -41,6 +42,10 @@ def format_text(report: ServerReport) -> str:
     for t in report.tools:
         tags = " ".join(sorted(t.tags)) or "-"
         lines.append(f"  tool  {t.name:<16} {t.file}:{t.line:<5} tags: {tags}")
+        for tag in sorted(t.tags):
+            for e in t.tags[tag]:
+                chain = f"  (via {' -> '.join(e.via)})" if len(e.via) > 1 else ""
+                lines.append(f"        {tag}  {e.file}:{e.line}  {e.code.strip()}{chain}")
     for f in report.findings:
         lines.append(f"  {f.rule}  {f.tool or '(server)'}  {f.message}")
         for e in f.evidence:

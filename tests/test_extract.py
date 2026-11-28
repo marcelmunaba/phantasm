@@ -13,6 +13,7 @@ EXPECTED_TOOLS = {
     "deep_helper": {"report_bug"},
     "lowlevel_server": {"search_web", "add"},
     "poisoned_notes": {"add_note", "list_notes"},
+    "cross_module": {"fetch", "file_issue", "count_mail"},
 }
 
 

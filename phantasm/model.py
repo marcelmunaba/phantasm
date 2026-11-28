@@ -32,6 +32,9 @@ class Tool:
     file: str
     line: int
     node: ast.AST | None = field(default=None, repr=False)  # function or branch body to analyze
+    # Variable names inside `node` that hold tool-argument data. None means `params`.
+    # Differs for low-level handlers, where arguments arrive in one dict (e.g. `arguments`).
+    inputs: list[str] | None = field(default=None, repr=False)
     tags: dict[str, list[Evidence]] = field(default_factory=dict)  # "R2" -> evidence
 
     def tag_set(self) -> set[str]:
