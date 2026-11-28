@@ -25,22 +25,23 @@ def tag_tools(tools: list[Tool], idx: RepoIndex, max_depth: int = MAX_DEPTH) -> 
         func = idx.func_for_node(tool.node)
         roots = tool.inputs if tool.inputs is not None else tool.params
         _walk(tool, tool.node, mod, func.cls if func else None, set(roots), [tool.name],
-              0, max_depth, idx, frozenset())
+              0, max_depth, idx, frozenset(), tool.enclosing)
 
 
-def _walk(tool, node, mod: Module, cls, tainted, via, depth, max_depth, idx: RepoIndex, on_path):
-    scope = idx.scope(mod, cls, node)
+def _walk(tool, node, mod: Module, cls, tainted, via, depth, max_depth, idx: RepoIndex, on_path,
+          enclosing=()):
+    scope = idx.scope(mod, cls, node, enclosing)
     tainted = _propagate(node, tainted)
     for call in _calls(node):
         name = idx.resolve(call.func, scope)
         if not name:
             continue
         entry = sig.SIGNATURES.get(name)
+        if entry is None and (external := idx.external_name(name)):
+            entry = sig.SIGNATURES.get(external)  # subclass of an external class, e.g. git.Repo
         if entry is not None:
-            if _condition(entry.get("when"), call, tainted, mod):
-                ev = Evidence(mod.rel, call.lineno, mod.lines[call.lineno - 1], list(via), entry["why"])
-                for tag in entry["tags"]:
-                    _add(tool, tag, ev)
+            for tag, why in _tags_for(entry, call, tainted, mod):
+                _add(tool, tag, Evidence(mod.rel, call.lineno, mod.lines[call.lineno - 1], list(via), why))
             continue
         callee = idx.functions.get(name)
         if callee is not None and depth < max_depth and name not in on_path:
@@ -120,24 +121,89 @@ def _taint_args(call: ast.Call, callee: ast.AST, tainted: set[str]) -> set[str]:
 
 # --- conditions ------------------------------------------------------------
 
+READ_METHODS = {"GET", "HEAD"}
+
+
+def _tags_for(entry: dict, call: ast.Call, tainted: set[str], mod: Module) -> list[tuple[str, str]]:
+    """(tag, why) pairs this call provides, given its signature entry."""
+    out: list[tuple[str, str]] = []
+    when = entry.get("when")
+    if when == "by_method":
+        method = _method_arg(call)
+        url = _url_arg(call, position=1)
+        if method in READ_METHODS or method is None:
+            if _url_controlled(url, tainted, mod):
+                out.append(("R3", "fetches a model-chosen URL"))
+        if method not in READ_METHODS:
+            if _not_local(url, mod):
+                out.append(("R4", f"sends data to a remote host (HTTP {method or 'request'})"))
+    elif _condition(when, call, tainted, mod):
+        out += [(tag, entry["why"]) for tag in sorted(entry["tags"])]
+    if entry.get("http") and _sends_credentials(call):
+        out.append(("R2", "sends the user's credentials (auth header)"))
+    return out
+
+
 def _condition(when: str | None, call: ast.Call, tainted: set[str], mod: Module) -> bool:
     if when is None:
         return True
     if when == "url_controlled":
-        return _uses(_url_arg(call), tainted)
+        return _url_controlled(_url_arg(call), tainted, mod)
     if when == "not_local":
-        host = _literal_host(_url_arg(call), mod)
-        return host is None or host not in sig.LOCAL_HOSTS
+        return _not_local(_url_arg(call), mod)
     if when == "path_read":
         return bool(call.args) and _uses(call.args[0], tainted) and not _is_write_mode(call)
+    if when == "path_arg":
+        return bool(call.args) and _uses(call.args[0], tainted)
     raise ValueError(f"unknown signature condition: {when}")
 
 
-def _url_arg(call: ast.Call) -> ast.expr | None:
+def _url_controlled(url: ast.expr | None, tainted: set[str], mod: Module) -> bool:
+    """The model picks where the request goes: the URL carries tool data and no literal prefix
+    pins the host (e.g. f"https://api.x.com/{id}") or leaves it to a base_url (f"issues/{id}")."""
+    return _uses(url, tainted) and not _host_fixed(url, mod)
+
+
+def _not_local(url: ast.expr | None, mod: Module) -> bool:
+    host = _literal_host(url, mod)
+    return host is None or host not in sig.LOCAL_HOSTS
+
+
+def _host_fixed(url: ast.expr | None, mod: Module) -> bool:
+    prefix = _literal_prefix(url, mod)
+    if not prefix:
+        return False
+    if "://" not in prefix:
+        return not prefix.startswith("//")  # relative path: the client's base_url sets the host
+    after_scheme = prefix.split("://", 1)[1]
+    # The host must be complete: "https://api.x.com" + data could still become api.x.com.evil.com
+    return any(c in after_scheme for c in "/?#")
+
+
+def _method_arg(call: ast.Call) -> str | None:
+    node = next((k.value for k in call.keywords if k.arg == "method"), call.args[0] if call.args else None)
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value.upper()
+    return None
+
+
+def _url_arg(call: ast.Call, position: int = 0) -> ast.expr | None:
     for kw in call.keywords:
         if kw.arg == "url":
             return kw.value
-    return call.args[0] if call.args else None
+    return call.args[position] if len(call.args) > position else None
+
+
+def _sends_credentials(call: ast.Call) -> bool:
+    for kw in call.keywords:
+        if kw.arg == "auth" and not (isinstance(kw.value, ast.Constant) and kw.value.value is None):
+            return True
+        if kw.arg == "headers" and isinstance(kw.value, ast.Dict):
+            for key in kw.value.keys:
+                if (isinstance(key, ast.Constant) and isinstance(key.value, str)
+                        and key.value.lower() in sig.CREDENTIAL_HEADERS):
+                    return True
+    return False
 
 
 def _literal_prefix(expr: ast.expr | None, mod: Module) -> str | None:

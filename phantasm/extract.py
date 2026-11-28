@@ -56,10 +56,29 @@ def tools_in(trees: dict[str, ast.Module]) -> list[Tool]:
 
     tools: list[Tool] = []
     for rel, tree in trees.items():
-        tools += _decorated_tools(tree, rel)
-        tools += _registered_tools(tree, rel)
-        tools += _lowlevel_tools(tree, rel, declared)
+        found = _decorated_tools(tree, rel) + _registered_tools(tree, rel) + _lowlevel_tools(tree, rel, declared)
+        _attach_enclosing(tree, found)
+        tools += found
     return _dedupe(tools)
+
+
+def _attach_enclosing(tree: ast.Module, tools: list[Tool]) -> None:
+    """Record, per tool, the functions its code sits inside (e.g. a `serve()` that creates the
+    database or HTTP client the tool uses). For low-level tools this includes call_tool itself."""
+    parents: dict[int, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+    for tool in tools:
+        start = tool.handler if tool.handler is not None else tool.node
+        chain, node = [], parents.get(id(start)) if start is not None else None
+        if tool.handler is not None:
+            chain.append(tool.handler)
+        while node is not None:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                chain.append(node)
+            node = parents.get(id(node))
+        tool.enclosing = list(reversed(chain))
 
 
 # --- helpers -------------------------------------------------------------
@@ -195,9 +214,9 @@ def _schema_params(tool_call: ast.Call) -> list[str]:
     return []
 
 
-def _name_compare(test: ast.expr, var: str) -> str | None:
-    """`name == "x"` or `"x" == name` -> "x"."""
-    if (isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq)):
+def _name_compare(test: ast.expr, var: str, op: type = ast.Eq) -> str | None:
+    """`name == "x"` or `"x" == name` -> "x" (with op=ast.NotEq: `name != "x"`)."""
+    if (isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], op)):
         left, right = test.left, test.comparators[0]
         for a, b in ((left, right), (right, left)):
             if isinstance(a, ast.Name) and a.id == var and isinstance(b, ast.Constant) and isinstance(b.value, str):
@@ -221,7 +240,15 @@ def _lowlevel_tools(tree: ast.Module, rel: str, declared) -> list[Tool]:
             # R1 evidence must point into this file; descriptions declared elsewhere get no line.
             tools.append(Tool(name=name, description=desc, params=params, file=rel, line=line,
                               node=ast.Module(body=body, type_ignores=[]), inputs=inputs,
-                              description_line=desc_line if desc_file == rel else None))
+                              description_line=desc_line if desc_file == rel else None,
+                              handler=fn))
+
+        # `if name != "x": raise ...` at the top of a one-tool handler: the rest of the body is "x".
+        for i, stmt in enumerate(fn.body):
+            if (isinstance(stmt, ast.If) and (name := _name_compare(stmt.test, var, ast.NotEq))
+                    and stmt.body and isinstance(stmt.body[-1], (ast.Raise, ast.Return))):
+                add(name, fn.body[i + 1:], stmt.lineno)
+                break
 
         for node in ast.walk(fn):
             if isinstance(node, ast.If) and (name := _name_compare(node.test, var)):

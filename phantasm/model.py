@@ -37,6 +37,10 @@ class Tool:
     # Differs for low-level handlers, where arguments arrive in one dict (e.g. `arguments`).
     inputs: list[str] | None = field(default=None, repr=False)
     description_line: int | None = None  # where the description text starts, for R1 evidence
+    # Low-level tools: the call_tool function the branch sits in. All tools: functions enclosing
+    # the tool's code, outermost first, whose local variables (clients, databases) it may use.
+    handler: ast.AST | None = field(default=None, repr=False)
+    enclosing: list[ast.AST] = field(default_factory=list, repr=False)
     tags: dict[str, list[Evidence]] = field(default_factory=dict)  # "R2" -> evidence
 
     def tag_set(self) -> set[str]:

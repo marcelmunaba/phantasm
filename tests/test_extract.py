@@ -14,6 +14,9 @@ EXPECTED_TOOLS = {
     "lowlevel_server": {"search_web", "add"},
     "poisoned_notes": {"add_note", "list_notes"},
     "cross_module": {"fetch", "file_issue", "count_mail"},
+    "request_api": {"read_url", "upload", "ping_local", "get_item", "get_partial"},
+    "nested_server": {"get_ticket"},
+    "repo_tools": {"log", "version"},
 }
 
 
@@ -74,3 +77,9 @@ def test_lowlevel_branch_location(scan_fixture):
     report = scan_fixture("lowlevel_server")
     assert tool(report, "search_web").line == line_of("lowlevel_server", 'if name == "search_web"')
     assert tool(report, "add").line == line_of("lowlevel_server", 'elif name == "add"')
+
+
+def test_negated_name_guard(scan_fixture):
+    t = tool(scan_fixture("nested_server"), "get_ticket")
+    assert t.description == "Look up a helpdesk ticket and its notes."
+    assert t.line == line_of("nested_server", 'if name != "get_ticket"')

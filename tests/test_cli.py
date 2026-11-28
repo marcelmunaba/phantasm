@@ -57,3 +57,12 @@ def test_commit_from_detached_head_and_packed_refs(tmp_path):
 
 def test_no_git_means_no_commit(tmp_path):
     assert scan(tmp_path).commit is None
+
+
+def test_commit_found_from_monorepo_subfolder(tmp_path):
+    from phantasm.gitinfo import head_commit
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "HEAD").write_text("d" * 40 + "\n")
+    sub = tmp_path / "src" / "fetch"
+    sub.mkdir(parents=True)
+    assert head_commit(sub) == "d" * 40

@@ -62,6 +62,7 @@ class RepoIndex:
         self.modules: dict[str, Module] = {}  # by relative path
         self.functions: dict[str, Func] = {}  # by qualname (and src-less alias)
         self.class_attrs: dict[str, dict[str, str]] = {}  # "mod.Class" -> {"self.x": type}
+        self.class_bases: dict[str, str] = {}  # "mod.Repo" -> "git.Repo" (first base class)
         self._func_by_node: dict[int, Func] = {}
         self._returns: dict[str, str | None] = {}
 
@@ -70,11 +71,28 @@ class RepoIndex:
     def func_for_node(self, node: ast.AST) -> Func | None:
         return self._func_by_node.get(id(node))
 
-    def scope(self, module: Module, cls: str | None, node: ast.AST) -> Scope:
-        """Scope for analyzing `node` (a function or a branch body) with its local types."""
+    def scope(self, module: Module, cls: str | None, node: ast.AST, enclosing=()) -> Scope:
+        """Scope for analyzing `node` (a function or a branch body): local types of the functions
+        it sits in (outermost first), then its own."""
         scope = Scope(module, cls, {})
-        scope.types = self.local_types(node, scope)
+        for outer in enclosing:
+            scope.types.update(self.local_types(outer, scope))
+        scope.types.update(self.local_types(node, scope))
         return scope
+
+    def external_name(self, name: str) -> str | None:
+        """Map a name on a repo class to its external base class: "mod._LiteralRepo.git" ->
+        "git.Repo.git" when `class _LiteralRepo(git.Repo)`. None if no such mapping."""
+        changed = False
+        for _ in range(5):  # follow chains of repo classes a few levels
+            for cls, base in self.class_bases.items():
+                if name == cls or name.startswith(cls + "."):
+                    name = base + name[len(cls):]
+                    changed = True
+                    break
+            else:
+                break
+        return name if changed else None
 
     # --- resolution -------------------------------------------------------
 
@@ -126,7 +144,7 @@ class RepoIndex:
         scope = Scope(func.module, func.cls, {})
         result = None
         if func.node.returns is not None:
-            result = self.resolve(func.node.returns, scope)
+            result = self._annotation_type(func.node.returns, scope)
         else:
             scope.types = self.local_types(func.node, scope)
             for node in ast.walk(func.node):
@@ -142,8 +160,13 @@ class RepoIndex:
         return result
 
     def local_types(self, node: ast.AST, scope: Scope) -> dict[str, str]:
-        types: dict[str, str] = {}
+        types: dict[str, str] = dict(scope.types)  # start from enclosing scopes
         inner = Scope(scope.module, scope.cls, types)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            args = node.args
+            for a in args.posonlyargs + args.args + args.kwonlyargs:
+                if a.annotation is not None:
+                    _bind(types, ast.Name(id=a.arg), self._annotation_type(a.annotation, inner))
         for n in ast.walk(node):
             if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
                 value = n.value.value if isinstance(n.value, ast.Await) else n.value
@@ -157,6 +180,19 @@ class RepoIndex:
                     if isinstance(ctx, ast.Call) and item.optional_vars is not None:
                         _bind(types, item.optional_vars, self.value_type(ctx, inner))
         return types
+
+
+    def _annotation_type(self, ann: ast.expr, scope: Scope) -> str | None:
+        """`httpx.AsyncClient`, `Client | None`, `Optional[Client]` -> the class name."""
+        if isinstance(ann, ast.BinOp) and isinstance(ann.op, ast.BitOr):
+            for side in (ann.left, ann.right):
+                if not (isinstance(side, ast.Constant) and side.value is None):
+                    return self._annotation_type(side, scope)
+        if isinstance(ann, ast.Subscript) and self.resolve(ann.value, scope) in ("typing.Optional", "Optional"):
+            return self._annotation_type(ann.slice, scope)
+        if isinstance(ann, (ast.Name, ast.Attribute)):
+            return self.resolve(ann, scope)
+        return None
 
 
 def _bind(types: dict[str, str], target: ast.expr, value: str | None) -> None:
@@ -184,13 +220,23 @@ def build(root: Path, trees: dict[str, ast.Module]) -> RepoIndex:
                     mod.constants[stmt.targets[0].id] = stmt.value.value
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 _register(idx, Func(_qual(name, stmt.name), stmt, mod, None))
+                _register_nested(idx, stmt, mod, None)
             elif isinstance(stmt, ast.ClassDef):
                 mod.classes.add(stmt.name)
                 for item in stmt.body:
                     if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                         _register(idx, Func(_qual(name, f"{stmt.name}.{item.name}"), item, mod, stmt.name))
+                        _register_nested(idx, item, mod, stmt.name)
 
-    # Second pass, once every function is known: module-level and class-attribute types.
+    # Second pass, once every function is known: class bases, module-level and attribute types.
+    for mod in idx.modules.values():
+        scope = Scope(mod, None, {})
+        for stmt in mod.tree.body:
+            if isinstance(stmt, ast.ClassDef) and stmt.bases:
+                base = idx.resolve(stmt.bases[0], scope)
+                if base and base != f"{mod.name}.{stmt.name}":
+                    for key in {_qual(mod.name, stmt.name), _qual(mod.name, stmt.name).removeprefix("src.")}:
+                        idx.class_bases[key] = base
     for mod in idx.modules.values():
         scope = Scope(mod, None, {})
         for stmt in mod.tree.body:
@@ -207,6 +253,16 @@ def build(root: Path, trees: dict[str, ast.Module]) -> RepoIndex:
 
 def _qual(module: str, name: str) -> str:
     return f"{module}.{name}" if module else name
+
+
+def _register_nested(idx: RepoIndex, fn: FuncNode, mod: Module, cls: str | None) -> None:
+    """Functions defined inside functions (e.g. helpers inside `serve()`), registered under the
+    module so plain-name calls resolve. Lexical scoping is approximated: first definition wins."""
+    for node in ast.walk(fn):
+        if node is not fn and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            qual = _qual(mod.name, node.name)
+            if qual not in idx.functions:
+                _register(idx, Func(qual, node, mod, cls))
 
 
 def _register(idx: RepoIndex, func: Func) -> None:

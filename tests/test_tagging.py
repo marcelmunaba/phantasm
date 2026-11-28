@@ -14,6 +14,10 @@ EXPECTED_TAGS = {
     "lowlevel_server": {"search_web": {"R3"}, "add": set()},
     "poisoned_notes": {"add_note": set(), "list_notes": set()},  # R1 is a rule, not a tag
     "cross_module": {"fetch": {"R3"}, "file_issue": {"R4"}, "count_mail": {"R2"}},
+    "request_api": {"read_url": {"R3"}, "upload": {"R4"}, "ping_local": set(), "get_item": set(),
+                    "get_partial": {"R3"}},
+    "nested_server": {"get_ticket": {"R2"}},       # base_url + path argument: not R3
+    "repo_tools": {"log": {"R2"}, "version": set()},
 }
 
 
@@ -55,6 +59,21 @@ def test_cross_module_method_on_self_attribute(scan_fixture):
 def test_cross_module_unannotated_helper(scan_fixture):
     ev = evidence(scan_fixture("cross_module"), "count_mail", "R2")
     assert any(e.via == ["count_mail", "open_mailbox"] and "box.login" in e.code for e in ev)
+
+
+def test_param_annotation_types_client(scan_fixture):
+    ev = evidence(scan_fixture("request_api"), "read_url", "R3")
+    assert any(e.via == ["read_url", "_get"] and "build_request" in e.code for e in ev)
+
+
+def test_enclosing_scope_and_auth_header(scan_fixture):
+    notes = {e.note for e in evidence(scan_fixture("nested_server"), "get_ticket", "R2")}
+    assert notes == {"opens a database", "sends the user's credentials (auth header)"}
+
+
+def test_subclass_of_external_class(scan_fixture):
+    ev = evidence(scan_fixture("repo_tools"), "log", "R2")
+    assert any(e.via == ["log", "open_repo"] and "SafeRepo(path)" in e.code for e in ev)
 
 
 def test_with_statement_binding(scan_fixture):

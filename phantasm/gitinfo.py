@@ -12,7 +12,16 @@ from pathlib import Path
 _SHA = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 
 
-def head_commit(root: Path) -> str | None:
+def head_commit(path: Path) -> str | None:
+    """Commit of the git checkout containing `path` (the nearest folder with a .git entry),
+    so a server in a monorepo subfolder still gets its repo's commit."""
+    for root in (path, *path.parents):
+        if (root / ".git").exists():
+            return _read_head(root)
+    return None
+
+
+def _read_head(root: Path) -> str | None:
     git = root / ".git"
     try:
         if git.is_file():  # worktree or submodule: "gitdir: <path>"
