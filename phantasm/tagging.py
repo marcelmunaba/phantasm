@@ -1,4 +1,4 @@
-"""M2: walk each tool body (and repo helpers, depth 2) and attach R2/R3/R4 tags with evidence.
+"""M2: walk each tool body (and repo helpers, depth 3) and attach R2/R3/R4 tags with evidence.
 
 Taint here is deliberately simple ("taint-lite"): names holding tool-argument data start as the
 tool's parameters and spread through assignments, loops and `with` targets inside one function.
@@ -11,10 +11,10 @@ import ast
 from urllib.parse import urlsplit
 
 from . import signatures as sig
-from .index import Module, RepoIndex
+from .index import Module, RepoIndex, is_literal
 from .model import Evidence, Tool
 
-MAX_DEPTH = 2
+MAX_DEPTH = 3
 
 
 def tag_tools(tools: list[Tool], idx: RepoIndex, max_depth: int = MAX_DEPTH) -> None:
@@ -34,19 +34,41 @@ def _walk(tool, node, mod: Module, cls, tainted, via, depth, max_depth, idx: Rep
     tainted = _propagate(node, tainted)
     for call in _calls(node):
         name = idx.resolve(call.func, scope)
+        call, name = _through(call, name, idx, scope)
         if not name:
             continue
         entry = sig.SIGNATURES.get(name)
         if entry is None and (external := idx.external_name(name)):
             entry = sig.SIGNATURES.get(external)  # subclass of an external class, e.g. git.Repo
         if entry is not None:
-            for tag, why in _tags_for(entry, call, tainted, mod):
+            for tag, why in _tags_for(entry, call, tainted, mod, idx, scope):
                 _add(tool, tag, Evidence(mod.rel, call.lineno, mod.lines[call.lineno - 1], list(via), why))
             continue
         callee = idx.functions.get(name)
         if callee is not None and depth < max_depth and name not in on_path:
             _walk(tool, callee.node, callee.module, callee.cls, _taint_args(call, callee.node, tainted),
                   via + [callee.node.name], depth + 1, max_depth, idx, on_path | {name})
+
+
+def _through(call: ast.Call, name: str | None, idx: RepoIndex, scope) -> tuple[ast.Call, str | None]:
+    """`asyncio.to_thread(fn, a, b)` and `loop.run_in_executor(None, fn, a)` call `fn(a, b)`:
+    analyze that inner call instead."""
+    # wrap(fn)(a, b): a repo wrapper (e.g. an error guard) returns fn, which is then called.
+    if (isinstance(call.func, ast.Call) and call.func.args and name not in idx.functions
+            and name not in sig.SIGNATURES):
+        wrapper = idx.resolve(call.func.func, scope)
+        if wrapper in idx.functions:
+            inner = ast.Call(func=call.func.args[0], args=call.args, keywords=call.keywords)
+            ast.copy_location(inner, call)
+            return inner, idx.resolve(inner.func, scope)
+    pos = sig.CALL_THROUGH.get(name or "")
+    if pos is None and isinstance(call.func, ast.Attribute):
+        pos = sig.CALL_THROUGH_METHODS.get(call.func.attr)
+    if pos is None or len(call.args) <= pos:
+        return call, name
+    inner = ast.Call(func=call.args[pos], args=call.args[pos + 1:], keywords=call.keywords)
+    ast.copy_location(inner, call)
+    return inner, idx.resolve(inner.func, scope)
 
 
 def _add(tool: Tool, tag: str, ev: Evidence) -> None:
@@ -124,7 +146,8 @@ def _taint_args(call: ast.Call, callee: ast.AST, tainted: set[str]) -> set[str]:
 READ_METHODS = {"GET", "HEAD"}
 
 
-def _tags_for(entry: dict, call: ast.Call, tainted: set[str], mod: Module) -> list[tuple[str, str]]:
+def _tags_for(entry: dict, call: ast.Call, tainted: set[str], mod: Module, idx: RepoIndex | None = None,
+              scope=None) -> list[tuple[str, str]]:
     """(tag, why) pairs this call provides, given its signature entry."""
     out: list[tuple[str, str]] = []
     when = entry.get("when")
@@ -139,7 +162,7 @@ def _tags_for(entry: dict, call: ast.Call, tainted: set[str], mod: Module) -> li
                 out.append(("R4", f"sends data to a remote host (HTTP {method or 'request'})"))
     elif _condition(when, call, tainted, mod):
         out += [(tag, entry["why"]) for tag in sorted(entry["tags"])]
-    if entry.get("http") and _sends_credentials(call):
+    if entry.get("http") and _sends_credentials(call, idx, scope):
         out.append(("R2", "sends the user's credentials (auth header)"))
     return out
 
@@ -194,14 +217,24 @@ def _url_arg(call: ast.Call, position: int = 0) -> ast.expr | None:
     return call.args[position] if len(call.args) > position else None
 
 
-def _sends_credentials(call: ast.Call) -> bool:
+def _sends_credentials(call: ast.Call, idx: RepoIndex | None = None, scope=None) -> bool:
+    """auth= or a credential header, unless the credential is written in the source itself (a
+    shared public key, like search.nixos.org's): that is the author's, not the user's."""
+    def hardcoded(expr: ast.expr) -> bool:
+        if is_literal(expr):
+            return True
+        if isinstance(expr, ast.Name) and idx is not None and scope is not None:
+            return idx.resolve(expr, scope) in idx.literals
+        return False
+
     for kw in call.keywords:
         if kw.arg == "auth" and not (isinstance(kw.value, ast.Constant) and kw.value.value is None):
-            return True
+            if not hardcoded(kw.value):
+                return True
         if kw.arg == "headers" and isinstance(kw.value, ast.Dict):
-            for key in kw.value.keys:
+            for key, value in zip(kw.value.keys, kw.value.values):
                 if (isinstance(key, ast.Constant) and isinstance(key.value, str)
-                        and key.value.lower() in sig.CREDENTIAL_HEADERS):
+                        and key.value.lower() in sig.CREDENTIAL_HEADERS and not hardcoded(value)):
                     return True
     return False
 

@@ -17,6 +17,16 @@ EXPECTED_TOOLS = {
     "request_api": {"read_url", "upload", "ping_local", "get_item", "get_partial"},
     "nested_server": {"get_ticket"},
     "repo_tools": {"log", "version"},
+    # Repo-defined decorator factories; LangChain's @tool, a non-registering factory and
+    # mcp.tool("a string") are not tools.
+    "wrapper_factories": {"get_card", "search_wiki", "palinode_read"},
+    "registration_calls": {"add_account", "open_process", "buscar_processo", "list_k8s_resources"},
+    "handler_classes": {"obsidian_get_file_contents"},  # not the logging handler
+    "layered_client": {"search", "cache_get"},
+    "reexport_thread": {"read_page", "search"},
+    # docs/examples/, demo_server.py and test_server.py are skipped; tools/_tests.py and the
+    # pkg/benchmark/ subpackage ship; the BOM file parses
+    "skipped_code": {"ping", "get_test_results", "run_benchmark"},
 }
 
 
@@ -83,3 +93,35 @@ def test_negated_name_guard(scan_fixture):
     t = tool(scan_fixture("nested_server"), "get_ticket")
     assert t.description == "Look up a helpdesk ticket and its notes."
     assert t.line == line_of("nested_server", 'if name != "get_ticket"')
+
+
+# --- registration styles added after the first corpus scan -----------------
+
+def test_factory_name_from_table_key(scan_fixture):
+    t = tool(scan_fixture("wrapper_factories"), "palinode_read")
+    assert t.file == "server.py"
+
+
+def test_imported_factory_keeps_docstring(scan_fixture):
+    assert tool(scan_fixture("wrapper_factories"), "search_wiki").description == "Search the wiki."
+
+
+def test_self_method_registration_uses_method(scan_fixture):
+    t = tool(scan_fixture("registration_calls"), "list_k8s_resources")
+    assert t.params == ["kind"]  # self and ctx are filled in by the framework
+    assert t.line == line_of("registration_calls", "def list_resources", "pkg/server.py")
+
+
+def test_registered_function_from_other_module(scan_fixture):
+    assert tool(scan_fixture("registration_calls"), "buscar_processo").file == "pkg/handlers.py"
+
+
+def test_handler_class_name_description_and_params(scan_fixture):
+    t = tool(scan_fixture("handler_classes"), "obsidian_get_file_contents")
+    assert t.description == "Return the content of a file in the vault."
+    assert t.params == ["filepath"]
+    assert t.file == "tools.py"
+
+
+def test_bom_file_parses(scan_fixture):
+    assert scan_fixture("skipped_code").errors == []

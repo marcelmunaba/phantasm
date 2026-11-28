@@ -63,6 +63,8 @@ class RepoIndex:
         self.functions: dict[str, Func] = {}  # by qualname (and src-less alias)
         self.class_attrs: dict[str, dict[str, str]] = {}  # "mod.Class" -> {"self.x": type}
         self.class_bases: dict[str, str] = {}  # "mod.Repo" -> "git.Repo" (first base class)
+        self.literals: set[str] = set()  # module-level names bound to literal strings or tuples of them
+        self.reexports: dict[str, str] = {}  # "pkg.helper" -> "pkg.impl.helper" (from pkg/__init__)
         self._func_by_node: dict[int, Func] = {}
         self._returns: dict[str, str | None] = {}
 
@@ -94,6 +96,20 @@ class RepoIndex:
                 break
         return name if changed else None
 
+    def canonical(self, name: str) -> str:
+        """Follow re-exports: "pkg.helper" -> "pkg.impl.helper" when pkg/__init__.py does
+        `from .impl import helper`; also for names below it ("pkg.Client.get")."""
+        for _ in range(5):
+            parts = name.split(".")
+            for i in range(len(parts), 0, -1):
+                head = ".".join(parts[:i])
+                if head in self.reexports:
+                    name = ".".join([self.reexports[head], *parts[i:]])
+                    break
+            else:
+                break
+        return name
+
     # --- resolution -------------------------------------------------------
 
     def resolve(self, expr: ast.expr, scope: Scope) -> str | None:
@@ -108,7 +124,7 @@ class RepoIndex:
             if name in mod.types:
                 return mod.types[name]
             if name in mod.imports:
-                return mod.imports[name]
+                return self.canonical(mod.imports[name])
             if f"{mod.name}.{name}" in self.functions or name in mod.classes:
                 return f"{mod.name}.{name}" if mod.name else name
             return name  # builtins such as open
@@ -218,6 +234,8 @@ def build(root: Path, trees: dict[str, ast.Module]) -> RepoIndex:
             if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
                 if isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str):
                     mod.constants[stmt.targets[0].id] = stmt.value.value
+                if is_literal(stmt.value):
+                    idx.literals.add(_qual(name, stmt.targets[0].id))
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 _register(idx, Func(_qual(name, stmt.name), stmt, mod, None))
                 _register_nested(idx, stmt, mod, None)
@@ -227,6 +245,14 @@ def build(root: Path, trees: dict[str, ast.Module]) -> RepoIndex:
                     if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                         _register(idx, Func(_qual(name, f"{stmt.name}.{item.name}"), item, mod, stmt.name))
                         _register_nested(idx, item, mod, stmt.name)
+
+    # Re-exports: a module importing a repo name makes it available under its own name too.
+    repo_modules = {m.name for m in idx.modules.values()}
+    for mod in idx.modules.values():
+        for local, target in mod.imports.items():
+            key = f"{mod.name}.{local}" if mod.name else local
+            if key != target and target.rsplit(".", 1)[0] in repo_modules:
+                idx.reexports[key] = target
 
     # Second pass, once every function is known: class bases, module-level and attribute types.
     for mod in idx.modules.values():
@@ -249,6 +275,15 @@ def build(root: Path, trees: dict[str, ast.Module]) -> RepoIndex:
                 if key.startswith("self."):
                     attrs.setdefault(key, value)
     return idx
+
+
+def is_literal(expr: ast.expr | None) -> bool:
+    """A string written in the source, or a tuple/list of them: ("user", "pass")."""
+    if isinstance(expr, ast.Constant):
+        return isinstance(expr.value, str)
+    if isinstance(expr, (ast.Tuple, ast.List)):
+        return bool(expr.elts) and all(is_literal(e) for e in expr.elts)
+    return False
 
 
 def _qual(module: str, name: str) -> str:

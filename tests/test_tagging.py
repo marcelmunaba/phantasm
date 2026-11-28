@@ -18,6 +18,16 @@ EXPECTED_TAGS = {
                     "get_partial": {"R3"}},
     "nested_server": {"get_ticket": {"R2"}},       # base_url + path argument: not R3
     "repo_tools": {"log": {"R2"}, "version": set()},
+    "wrapper_factories": {"get_card": set(), "search_wiki": set(), "palinode_read": set()},
+    "registration_calls": {"add_account": set(), "open_process": set(), "buscar_processo": set(),
+                           "list_k8s_resources": set()},
+    "handler_classes": {"obsidian_get_file_contents": {"R3"}},  # args dict reaches requests.get
+    # re-exported helpers run through asyncio.to_thread / run_in_executor; a hard-coded public
+    # key in auth= is not the user's credential, so search is R4 but not R2
+    "reexport_thread": {"read_page": {"R3"}, "search": {"R4"}},
+    # wrap(fn)(args) is followed, three helpers deep; a Redis connection is R2
+    "layered_client": {"search": {"R3"}, "cache_get": {"R2"}},
+    "skipped_code": {"ping": set(), "get_test_results": set(), "run_benchmark": set()},
 }
 
 
@@ -35,7 +45,7 @@ def evidence(report, tool_name, tag):
     return t.tags[tag]
 
 
-def test_call_following_depth_2_records_chain(scan_fixture):
+def test_call_following_records_chain(scan_fixture):
     ev = evidence(scan_fixture("deep_helper"), "report_bug", "R4")
     assert any(e.via == ["report_bug", "_submit", "_http_post"] and "requests.post" in e.code for e in ev)
 
@@ -89,3 +99,10 @@ def test_evidence_matches_source(scan_fixture, fixture):
             for e in items:
                 lines = (FIXTURES / fixture / e.file).read_text().splitlines()
                 assert lines[e.line - 1] == e.code
+
+
+def test_depth_3_through_wrapper_records_chain(scan_fixture):
+    search = next(t for t in scan_fixture("layered_client").tools if t.name == "search")
+    ev = search.tags["R3"][0]
+    assert ev.file == "ops.py"
+    assert ev.via == ["search", "search", "_service", "_client"]

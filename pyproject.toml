@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "phantasm"
-version = "0.0.1"
+version = "0.0.2"
 description = "Static scanner for MCP servers: finds risky capability combinations and hidden instructions."
 readme = "README.md"
 requires-python = ">=3.11"

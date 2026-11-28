@@ -23,6 +23,13 @@ CREDENTIAL_SOURCES = {"os.environ", "os.getenv", "os.environ.get", "keyring.get_
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
 
+# Calls that run a function they are given: {name: position of the function argument}. The
+# function is analyzed as if called with the arguments that follow it.
+CALL_THROUGH = {"asyncio.to_thread": 0, "anyio.to_thread.run_sync": 0,
+                "starlette.concurrency.run_in_threadpool": 0, "functools.partial": 0}
+# The same, matched by method name when the receiver's type is unknown (event loops).
+CALL_THROUGH_METHODS = {"run_in_executor": 1}
+
 SIGNATURES: dict[str, dict] = {
     # --- mail: private (needs the user's login) and written by outsiders --------------
     "imaplib.IMAP4.login":        {"tags": {"R2"}, "why": "logs into the user's mailbox"},
@@ -42,12 +49,31 @@ SIGNATURES: dict[str, dict] = {
     "os.path.expanduser":    {"tags": {"R2"}, "why": "reads from the home directory"},
     "open":                  {"tags": {"R2"}, "when": "path_read", "why": "reads a file at a model-chosen path"},
 
+    # Redis holds the deployment's own data, like a local database. Connecting counts, as for
+    # sqlite3; reads count too, for clients created where the connection call isn't followed.
+    "redis.Redis":              {"tags": {"R2"}, "why": "opens a Redis database"},
+    "redis.StrictRedis":        {"tags": {"R2"}, "why": "opens a Redis database"},
+    "redis.from_url":           {"tags": {"R2"}, "why": "opens a Redis database"},
+    "redis.Redis.from_url":     {"tags": {"R2"}, "why": "opens a Redis database"},
+    "redis.asyncio.Redis":      {"tags": {"R2"}, "why": "opens a Redis database"},
+    "redis.asyncio.from_url":   {"tags": {"R2"}, "why": "opens a Redis database"},
+    "redis.cluster.RedisCluster": {"tags": {"R2"}, "why": "opens a Redis database"},
+
     "git.Repo":              {"tags": {"R2"}, "when": "path_arg",
                               "why": "opens a local git repository at a model-chosen path"},
 
     # --- untrusted inbound ----------------------------------------------------------
     "urllib.request.urlopen": {"tags": {"R3"}, "when": "url_controlled", "why": "fetches a model-chosen URL"},
+    # Browser automation: opening a model-chosen page returns outsider-written content.
+    "playwright.async_api.Page.goto": {"tags": {"R3"}, "when": "url_controlled", "why": "opens a model-chosen web page"},
+    "playwright.sync_api.Page.goto":  {"tags": {"R3"}, "when": "url_controlled", "why": "opens a model-chosen web page"},
 }
+
+_REDIS_READS = ("get", "mget", "hget", "hgetall", "hmget", "lrange", "smembers", "zrange", "xrange",
+                "xread", "scan", "keys")
+for _client in ("redis.Redis", "redis.StrictRedis", "redis.asyncio.Redis", "redis.cluster.RedisCluster"):
+    for _method in _REDIS_READS:
+        SIGNATURES[f"{_client}.{_method}"] = {"tags": {"R2"}, "why": "reads from a Redis database"}
 
 # HTTP clients: GET on a model-chosen URL is R3; requests with data to a remote host are R4.
 _HTTP_CLIENTS = ["requests", "requests.Session", "httpx", "httpx.Client", "httpx.AsyncClient",

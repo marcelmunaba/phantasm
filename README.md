@@ -4,7 +4,7 @@
 
 MCP tool scanner - find the invisible intentions in your agent's tools.
 
-> **Status:** in development. Python servers only. Tool extraction, R2–R4 tagging and the R1 and R5 rules work on hand-made test servers; not yet tried on real servers.
+> **Status:** in development. Python servers only. Tool extraction, R2–R4 tagging and the R1 and R5 rules work on hand-made test servers and have had a first pass over the 50-server evaluation corpus ([notes](notes/scan-1.md)); precision is not measured yet.
 
 ## What it is
 
