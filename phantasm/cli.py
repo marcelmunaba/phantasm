@@ -1,0 +1,72 @@
+"""Command line: `phantasm scan <path> [--json]`.
+
+Exit codes: 0 = no R5, 1 = R5 fired, 2 = scan error or no tools found.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from . import __version__, extract
+from .model import ServerReport
+
+
+def scan(path: str | Path) -> ServerReport:
+    """Scan one server repo. Stages are filled in from M1 onward."""
+    root = Path(path).resolve()
+    report = ServerReport(server=root.name, path=str(root))
+    report.tools, report.errors = extract.find_tools(root)
+    # M2: tagging.tag_tools(report.tools, index.build(root))
+    # M3: report.findings = rules.evaluate(report.tools)
+    if not report.tools:
+        report.errors.append("tools not found")
+    return report
+
+
+def exit_code(report: ServerReport) -> int:
+    if "R5" in report.rules_fired:
+        return 1
+    if report.errors:
+        return 2
+    return 0
+
+
+def format_text(report: ServerReport) -> str:
+    lines = [f"{report.server}  ({report.path})"]
+    for err in report.errors:
+        lines.append(f"  error: {err}")
+    for t in report.tools:
+        tags = " ".join(sorted(t.tags)) or "-"
+        lines.append(f"  tool  {t.name:<16} {t.file}:{t.line:<5} tags: {tags}")
+    for f in report.findings:
+        lines.append(f"  {f.rule}  {f.tool or '(server)'}  {f.message}")
+        for e in f.evidence:
+            lines.append(f"      {e.file}:{e.line}  {e.code.strip()}")
+    if not report.findings and not report.errors:
+        lines.append("  no findings")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="phantasm", description=__doc__.splitlines()[0])
+    parser.add_argument("--version", action="version", version=f"phantasm {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+    p_scan = sub.add_parser("scan", help="scan an MCP server repo (reads code only, never runs it)")
+    p_scan.add_argument("path", help="path to a cloned server repo")
+    p_scan.add_argument("--json", action="store_true", help="print the JSON report")
+    args = parser.parse_args(argv)
+
+    if not Path(args.path).is_dir():
+        print(f"phantasm: not a directory: {args.path}", file=sys.stderr)
+        return 2
+
+    report = scan(args.path)
+    print(json.dumps(report.to_dict(), indent=2) if args.json else format_text(report))
+    return exit_code(report)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
