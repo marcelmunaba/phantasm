@@ -38,7 +38,7 @@ def _walk(tool, node, mod: Module, cls, tainted, via, depth, max_depth, idx: Rep
         entry = sig.SIGNATURES.get(name)
         if entry is not None:
             if _condition(entry.get("when"), call, tainted, mod):
-                ev = Evidence(mod.rel, call.lineno, mod.lines[call.lineno - 1], list(via))
+                ev = Evidence(mod.rel, call.lineno, mod.lines[call.lineno - 1], list(via), entry["why"])
                 for tag in entry["tags"]:
                     _add(tool, tag, ev)
             continue

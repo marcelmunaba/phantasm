@@ -49,9 +49,9 @@ def find_tools(root: Path) -> tuple[list[Tool], list[str]]:
 
 
 def tools_in(trees: dict[str, ast.Module]) -> list[Tool]:
-    declared = {}  # low-level tool name -> (description, params), from list_tools()
-    for tree in trees.values():
-        declared.update(_declared_lowlevel_tools(tree))
+    declared = {}  # low-level tool name -> (description, params, file, line), from list_tools()
+    for rel, tree in trees.items():
+        declared.update(_declared_lowlevel_tools(tree, rel))
 
     tools: list[Tool] = []
     for rel, tree in trees.items():
@@ -69,12 +69,17 @@ def _attr_name(node: ast.expr) -> str | None:
     return target.attr if isinstance(target, ast.Attribute) else None
 
 
-def _str_kwarg(call: ast.expr, key: str) -> str | None:
+def _str_kwarg_node(call: ast.expr | None, key: str) -> ast.Constant | None:
     if isinstance(call, ast.Call):
         for kw in call.keywords:
             if kw.arg == key and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
-                return kw.value.value
+                return kw.value
     return None
+
+
+def _str_kwarg(call: ast.expr | None, key: str) -> str | None:
+    node = _str_kwarg_node(call, key)
+    return node.value if node else None
 
 
 def _params(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
@@ -96,13 +101,22 @@ def _functions(tree: ast.Module):
 
 
 def _tool_from_function(fn, rel: str, call: ast.expr | None) -> Tool:
+    desc_node = _str_kwarg_node(call, "description")
+    docstring = ast.get_docstring(fn)
+    if desc_node is not None:
+        description, desc_line = desc_node.value, desc_node.lineno
+    elif docstring is not None:
+        description, desc_line = docstring, fn.body[0].lineno
+    else:
+        description, desc_line = "", None
     return Tool(
         name=_str_kwarg(call, "name") or fn.name,
-        description=_str_kwarg(call, "description") or ast.get_docstring(fn) or "",
+        description=description,
         params=_params(fn),
         file=rel,
         line=fn.lineno,
         node=fn,
+        description_line=desc_line,
     )
 
 
@@ -152,7 +166,7 @@ def _has_decorator(fn, attr: str) -> bool:
     return any(_attr_name(d) == attr for d in fn.decorator_list)
 
 
-def _declared_lowlevel_tools(tree: ast.Module) -> dict[str, tuple[str, list[str]]]:
+def _declared_lowlevel_tools(tree: ast.Module, rel: str) -> dict[str, tuple]:
     """Read `Tool(name=..., description=..., inputSchema={...})` literals inside list_tools()."""
     out = {}
     for fn in _functions(tree):
@@ -165,7 +179,9 @@ def _declared_lowlevel_tools(tree: ast.Module) -> dict[str, tuple[str, list[str]
             name = _str_kwarg(node, "name")
             if callee != "Tool" or not name:
                 continue
-            out[name] = (_str_kwarg(node, "description") or "", _schema_params(node))
+            desc = _str_kwarg_node(node, "description")
+            out[name] = (desc.value if desc else "", _schema_params(node), rel if desc else None,
+                         desc.lineno if desc else None)
     return out
 
 
@@ -200,9 +216,11 @@ def _lowlevel_tools(tree: ast.Module, rel: str, declared) -> list[Tool]:
         inputs = [a.arg for a in all_args[1:]]  # e.g. `arguments`: holds the tool's arguments
 
         def add(name: str, body: list[ast.stmt], line: int):
-            desc, params = declared.get(name, ("", []))
+            desc, params, desc_file, desc_line = declared.get(name, ("", [], None, None))
+            # R1 evidence must point into this file; descriptions declared elsewhere get no line.
             tools.append(Tool(name=name, description=desc, params=params, file=rel, line=line,
-                              node=ast.Module(body=body, type_ignores=[]), inputs=inputs))
+                              node=ast.Module(body=body, type_ignores=[]), inputs=inputs,
+                              description_line=desc_line if desc_file == rel else None))
 
         for node in ast.walk(fn):
             if isinstance(node, ast.If) and (name := _name_compare(node.test, var)):

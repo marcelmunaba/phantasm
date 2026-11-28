@@ -7,6 +7,7 @@ from phantasm.cli import main
 
 EXPECTED_RULES = {name: set() for name in ALL_FIXTURES}
 EXPECTED_RULES["trifecta_mailer"] = {"R5"}
+EXPECTED_RULES["cross_module"] = {"R5"}  # R2, R3 and R4 each from a different tool
 EXPECTED_RULES["poisoned_notes"] = {"R1"}
 
 

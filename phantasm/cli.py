@@ -10,18 +10,19 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__, extract, index, tagging
-from .model import ServerReport
+from . import __version__, extract, index, rules, tagging
+from .model import CAPABILITIES, ServerReport
 
 
 def scan(path: str | Path) -> ServerReport:
-    """Scan one server repo. Stages are filled in from M1 onward."""
+    """Scan one server repo: extract tools, tag capabilities, apply rules."""
     root = Path(path).resolve()
     report = ServerReport(server=root.name, path=str(root))
     trees, report.errors = extract.parse_repo(root)
     report.tools = extract.tools_in(trees)
-    tagging.tag_tools(report.tools, index.build(root, trees))
-    # M3: report.findings = rules.evaluate(report.tools)
+    idx = index.build(root, trees)
+    tagging.tag_tools(report.tools, idx)
+    report.findings = rules.evaluate(report.tools, idx)
     if not report.tools:
         report.errors.append("tools not found")
     return report
@@ -45,11 +46,16 @@ def format_text(report: ServerReport) -> str:
         for tag in sorted(t.tags):
             for e in t.tags[tag]:
                 chain = f"  (via {' -> '.join(e.via)})" if len(e.via) > 1 else ""
-                lines.append(f"        {tag}  {e.file}:{e.line}  {e.code.strip()}{chain}")
-    for f in report.findings:
+                note = f"  # {e.note}" if e.note else ""
+                lines.append(f"        {tag}  {e.file}:{e.line}  {e.code.strip()}{note}{chain}")
+    # R2-R4 are already shown under each tool; list the rules here.
+    for f in (f for f in report.findings if f.rule not in CAPABILITIES):
         lines.append(f"  {f.rule}  {f.tool or '(server)'}  {f.message}")
-        for e in f.evidence:
-            lines.append(f"      {e.file}:{e.line}  {e.code.strip()}")
+        if f.rule != "R5":  # R5 evidence repeats the tool evidence above
+            for e in f.evidence:
+                lines.append(f"        {e.file}:{e.line}  {rules.visible(e.code.strip(), 100)}")
+    if "R5" in report.rules_fired:
+        lines.append("  => R5 FIRES: this server combines private data, untrusted input and outbound actions")
     if not report.findings and not report.errors:
         lines.append("  no findings")
     return "\n".join(lines)

@@ -2,7 +2,7 @@
 
 Expected: fetch = R3 (aliased import), file_issue = R4 (module-level client instance whose
 method uses a self.session attribute, in another module), count_mail = R2 (helper in another
-module with no return annotation).
+module with no return annotation). Together they make R5 fire, with no tool providing two.
 """
 
 import httpx as h

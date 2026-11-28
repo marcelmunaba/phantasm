@@ -17,9 +17,10 @@ class Evidence:
     line: int
     code: str  # the source line, verbatim
     via: list[str] = field(default_factory=list)  # call chain, e.g. ["read_inbox", "_login"]
+    note: str = ""  # why this line counts, e.g. "sends email"
 
     def to_dict(self) -> dict:
-        return {"file": self.file, "line": self.line, "code": self.code, "via": self.via}
+        return {"file": self.file, "line": self.line, "code": self.code, "via": self.via, "note": self.note}
 
 
 @dataclass
@@ -35,6 +36,7 @@ class Tool:
     # Variable names inside `node` that hold tool-argument data. None means `params`.
     # Differs for low-level handlers, where arguments arrive in one dict (e.g. `arguments`).
     inputs: list[str] | None = field(default=None, repr=False)
+    description_line: int | None = None  # where the description text starts, for R1 evidence
     tags: dict[str, list[Evidence]] = field(default_factory=dict)  # "R2" -> evidence
 
     def tag_set(self) -> set[str]:
