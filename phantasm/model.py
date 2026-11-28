@@ -87,6 +87,8 @@ class ServerReport:
     tools: list[Tool] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)  # e.g. "tools not found", syntax errors
+    commit: str | None = None  # git commit of the scanned repo, if it is a git checkout
+    scanner_version: str = ""
 
     @property
     def rules_fired(self) -> set[str]:
@@ -100,6 +102,8 @@ class ServerReport:
         return {
             "server": self.server,
             "path": self.path,
+            "commit": self.commit,
+            "scanner_version": self.scanner_version,
             "tools": [t.to_dict() for t in self.tools],
             "findings": [f.to_dict() for f in self.findings],
             "errors": self.errors,

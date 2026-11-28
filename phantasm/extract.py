@@ -32,10 +32,11 @@ def iter_python_files(root: Path):
             yield path, rel.as_posix()
 
 
-def parse_repo(root: Path) -> tuple[dict[str, ast.Module], list[str]]:
-    """Parse every Python file. Returns {relative path: tree} and error messages."""
+def parse_repo(root: Path, only: list[Path] | None = None) -> tuple[dict[str, ast.Module], list[str]]:
+    """Parse every Python file (or just `only`). Returns {relative path: tree} and error messages."""
     trees, errors = {}, []
-    for path, rel in iter_python_files(root):
+    files = [(p, p.relative_to(root).as_posix()) for p in only] if only else iter_python_files(root)
+    for path, rel in files:
         try:
             trees[rel] = ast.parse(path.read_text(encoding="utf-8", errors="replace"), filename=rel)
         except SyntaxError as exc:

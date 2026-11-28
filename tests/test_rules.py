@@ -41,3 +41,9 @@ def test_exit_code_1_when_r5_fires():
 
 def test_exit_code_0_when_clean():
     assert main(["scan", str(FIXTURES / "benign_calculator")]) == 0
+
+
+def test_r1_message_escapes_once(scan_fixture):
+    msgs = [f.message for f in scan_fixture("poisoned_notes").findings if f.rule == "R1"]
+    assert any("'\\u200b'" in m for m in msgs)          # one backslash, as written in source
+    assert not any("\\\\u200b" in m for m in msgs)       # never doubled

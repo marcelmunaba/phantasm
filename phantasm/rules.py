@@ -37,9 +37,13 @@ R1_CHECKS: list[tuple[str, re.Pattern]] = [
 ]
 
 
+def _escape(c: str) -> str:
+    return f"\\u{ord(c):04x}" if ord(c) <= 0xFFFF else f"\\U{ord(c):08x}"
+
+
 def visible(text: str, limit: int = 60) -> str:
     """Excerpt of matched text with invisible characters made visible."""
-    out = "".join(c if c.isprintable() and c not in "\u200b\u200c\u200d\u2060\ufeff" else f"\\u{ord(c):04x}"
+    out = "".join(c if c.isprintable() and c not in "\u200b\u200c\u200d\u2060\ufeff" else _escape(c)
                   for c in text)
     return out if len(out) <= limit else out[: limit - 3] + "..."
 
@@ -54,7 +58,7 @@ def check_r1(tool: Tool, idx: RepoIndex | None = None) -> list[Finding]:
     for label, pattern in R1_CHECKS:
         match = pattern.search(tool.description)
         if match:
-            findings.append(Finding("R1", tool.name, f"{label} in description: {visible(match.group(0))!r}",
+            findings.append(Finding("R1", tool.name, f"{label} in description: '{visible(match.group(0))}'",
                                     list(evidence)))
     return findings
 

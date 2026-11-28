@@ -10,15 +10,18 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__, extract, index, rules, tagging
-from .model import CAPABILITIES, ServerReport
+from . import __version__, extract, gitinfo, index, rules, tagging
+from .model import ServerReport
 
 
 def scan(path: str | Path) -> ServerReport:
-    """Scan one server repo: extract tools, tag capabilities, apply rules."""
-    root = Path(path).resolve()
-    report = ServerReport(server=root.name, path=str(root))
-    trees, report.errors = extract.parse_repo(root)
+    """Scan one server repo (a folder) or a single .py file: extract tools, tag, apply rules."""
+    target = Path(path).resolve()
+    only = [target] if target.is_file() else None
+    root = target.parent if only else target
+    report = ServerReport(server=target.stem if only else root.name, path=str(target),
+                          commit=gitinfo.head_commit(root), scanner_version=__version__)
+    trees, report.errors = extract.parse_repo(root, only)
     report.tools = extract.tools_in(trees)
     idx = index.build(root, trees)
     tagging.tag_tools(report.tools, idx)
@@ -48,12 +51,20 @@ def format_text(report: ServerReport) -> str:
                 chain = f"  (via {' -> '.join(e.via)})" if len(e.via) > 1 else ""
                 note = f"  # {e.note}" if e.note else ""
                 lines.append(f"        {tag}  {e.file}:{e.line}  {e.code.strip()}{note}{chain}")
-    # R2-R4 are already shown under each tool; list the rules here.
-    for f in (f for f in report.findings if f.rule not in CAPABILITIES):
-        lines.append(f"  {f.rule}  {f.tool or '(server)'}  {f.message}")
-        if f.rule != "R5":  # R5 evidence repeats the tool evidence above
-            for e in f.evidence:
-                lines.append(f"        {e.file}:{e.line}  {rules.visible(e.code.strip(), 100)}")
+    # R2-R4 are already shown under each tool. R1: one block per tool, description line once.
+    r1_by_tool: dict[str, list] = {}
+    for f in report.findings:
+        if f.rule == "R1":
+            r1_by_tool.setdefault(f.tool, []).append(f)
+    for tool, found in r1_by_tool.items():
+        lines.append(f"  R1  {tool}  hidden instructions in description ({len(found)} signs)")
+        for e in found[0].evidence:
+            lines.append(f"        {e.file}:{e.line}  {rules.visible(e.code.strip(), 100)}")
+        for f in found:
+            lines.append(f"        - {f.message.replace(' in description', '')}")
+    for f in report.findings:
+        if f.rule == "R5":  # its evidence repeats the tool evidence above
+            lines.append(f"  R5  (server)  {f.message}")
     if "R5" in report.rules_fired:
         lines.append("  => R5 FIRES: this server combines private data, untrusted input and outbound actions")
     if not report.findings and not report.errors:
@@ -66,12 +77,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=f"phantasm {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
     p_scan = sub.add_parser("scan", help="scan an MCP server repo (reads code only, never runs it)")
-    p_scan.add_argument("path", help="path to a cloned server repo")
+    p_scan.add_argument("path", help="path to a cloned server repo, or a single .py file")
     p_scan.add_argument("--json", action="store_true", help="print the JSON report")
     args = parser.parse_args(argv)
 
-    if not Path(args.path).is_dir():
-        print(f"phantasm: not a directory: {args.path}", file=sys.stderr)
+    target = Path(args.path)
+    if not (target.is_dir() or (target.is_file() and target.suffix == ".py")):
+        print(f"phantasm: not a folder or .py file: {args.path}", file=sys.stderr)
         return 2
 
     report = scan(args.path)
