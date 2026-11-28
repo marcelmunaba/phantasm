@@ -65,6 +65,8 @@ Precision is measured on a fixed sample of 50 public Python MCP servers from Git
 
 Selection reads GitHub metadata and a few files per repo through the API; nothing is cloned, installed or run. The full rule, the known biases and the resulting lists are in [`corpus/`](corpus/SAMPLING.md), and `corpus/sample_corpus.py` reproduces the sample.
 
+Findings are labeled by hand per call site, following [`notes/labeling-guide.md`](notes/labeling-guide.md): `corpus/make_labels.py` builds the label file from a scan, and `corpus/score_labels.py` reports precision per rule.
+
 ## Safety
 
 Phantasm only reads code. It never installs or runs the servers it scans.
