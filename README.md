@@ -51,6 +51,18 @@ The unit of analysis is a server's **tool handlers**: functions registered as MC
 
 These are first drafts. Each one gets tightened by hand-labeling real servers before the rules are coded.
 
+## Evaluation corpus
+
+Precision is measured on a fixed sample of 50 public Python MCP servers from GitHub, taken on 2026-11-28. In short:
+
+1. **Search.** GitHub repository search for `mcp server` in the name or description, and the topics `mcp-server`, `mcp` and `model-context-protocol`. Only repos whose primary language is Python, that aren't forks or archived, and that were pushed to since 2026-05-28.
+2. **Exclude.** Repos with fewer than 10 stars or over 300 MB; the MCP project's own reference servers; the FastMCP framework; and repos whose name or description marks them as something other than an installable server (lists, templates, tutorials, demos, clients, SDKs, proxies and similar).
+3. **Draw.** Split the eligible repos into four star ranges (10–30, 31–100, 101–500, 500+) and draw 13, 13, 12 and 12 in a random order fixed by the seed `20261128`.
+4. **Verify.** Accept a drawn repo only if its shipped Python code (not tests or samples) imports the server side of the MCP SDK (`mcp.server`, `FastMCP` or `fastmcp`); otherwise skip to the next draw and record why. Repos that only use MCP as a client are rejected.
+5. **Pin.** Record each accepted repo's current commit. Scans and labels always refer to that commit.
+
+Selection reads GitHub metadata and a few files per repo through the API; nothing is cloned, installed or run. The full rule, the known biases and the resulting lists are in [`corpus/`](corpus/SAMPLING.md), and `corpus/sample_corpus.py` reproduces the sample.
+
 ## Safety
 
 Phantasm only reads code. It never installs or runs the servers it scans.
