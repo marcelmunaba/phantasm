@@ -22,6 +22,9 @@ RULE_COLORS = {"R1": "red", "R2": "yellow", "R3": "magenta", "R4": "blue", "R5":
 TITLES = {"R1": "hidden instructions", "R2": "private data", "R3": "untrusted input", "R4": "outbound",
           "R5": "all three"}
 
+# A model's "no" only means it saw nothing in the code it was shown.
+GUESSES = {"yes": "yes", "no": "none seen", "unsure": "unsure"}
+
 
 def use_color(choice: str = "auto", stream=None) -> bool:
     """auto: only in a terminal, and not when NO_COLOR is set (https://no-color.org)."""
@@ -67,6 +70,7 @@ def format_text(report: ServerReport, color: bool = False, width: int | None = N
         for tag in CAPABILITIES:
             _capability(report, tag, out)
         _lost(report, out)
+        _review(report, out)
     _verdict(report, out)
     return "\n".join(out.lines).rstrip()
 
@@ -155,6 +159,27 @@ def _lost(report: ServerReport, out: _Painter) -> None:
     if len(groups) > MAX_LOST:
         out.add()
         out.add("  " + out.paint(f"+{len(groups) - MAX_LOST} more (--json)", "dim"))
+
+
+def _review(report: ServerReport, out: _Painter) -> None:
+    if not report.review:
+        return
+    _heading(out, f"AI guesses  {clean(report.review.model)}", "green", "bold")
+    out.wrapped("About the lines marked ?. Not findings: check them by hand.", 2, "dim")
+    if not report.review.opinions:
+        out.add()
+        out.add("  nothing to ask about")
+    for o in report.review.opinions:
+        out.add()
+        out.add("  " + out.paint(f"{clean(o.evidence.file)}:{o.evidence.line}", "bold"))
+        if o.error:
+            out.wrapped(clean(o.error), 4, "dim")
+            continue
+        out.wrapped(", ".join(f"{TITLES[tag]}: {GUESSES[answer]}" for tag, answer in o.answers.items()), 4, "green")
+        out.wrapped(clean(o.reason), 4)
+    if report.review.skipped:
+        out.add()
+        out.add("  " + out.paint(f"+{report.review.skipped} lines not asked about", "dim"))
 
 
 def _verdict(report: ServerReport, out: _Painter) -> None:

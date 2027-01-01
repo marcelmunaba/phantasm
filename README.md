@@ -53,16 +53,21 @@ Existing tools cover tool poisoning, permissions and taint flows (see [Related w
 | R5 | R2 + R3 + R4 in one server (the "lethal trifecta") |
 | R6 | Dangerous sinks (shell, eval, arbitrary file write) |
 
-## Planned: local AI review
+## Local AI review (experimental)
 
-Some code can't be followed by fixed rules. A later version will be able to ask a language model about exactly those places:
+Some code can't be followed by fixed rules. Phantasm can ask a language model on your own machine about exactly those places, the lines marked `?`. You need [Ollama](https://ollama.com) running, with a model downloaded:
 
-- **Optional and local.** Off by default. It talks to a model runner on your own machine, such as Ollama, through one small interface, so other runners can be added. Scanned code stays on your machine.
-- **Only the gaps.** The model sees the lines marked `?` and the code around them, not the whole repo. The rules stay the main scan.
-- **Marked as a guess.** Its answers are shown as `likely`, with the file and line, and never remove a finding made by a rule.
-- **Scanned code is untrusted.** A malicious server can plant text meant to steer the model. The model gets no tools, and its answer must fit a fixed format.
+```bash
+phantasm scan path/to/server-repo --review ollama
+phantasm scan path/to/server-repo --review ollama --review-model NAME   # if you have several models
+```
 
-It will be measured on the same hand labels as the rules.
+- **Off by default, and local.** Code goes only to Ollama on this machine. Ollama's cloud models are refused.
+- **Guesses, not findings.** Answers have their own section and never add, change or remove a finding or the exit code.
+- **Often wrong.** Small models guess from names and can change their answer when the prompt changes slightly. "None seen" does not mean safe. The guesses have not been measured against hand labels yet.
+- **Scanned code is untrusted.** A malicious server can plant text meant to steer the model. The model gets no tools and its answer must fit a fixed format, but it can still be misled.
+
+It asks about 20 lines per scan at most. Other model runners can be added in `phantasm/review.py`.
 
 ## Rule definitions (draft)
 
