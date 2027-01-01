@@ -127,7 +127,7 @@ lists any mismatch. Label R5 last.
 
 In the comment, note whether one model session could chain them (read private data, see
 attacker-written content, send it out). That decides whether to contact the maintainer (see
-`corpus/SAMPLING.md`, section 6); it doesn't change the verdict.
+`corpus/SAMPLING.md`, "Use of the repositories"); it doesn't change the verdict.
 
 ## Consistency check
 

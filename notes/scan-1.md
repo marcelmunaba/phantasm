@@ -2,7 +2,7 @@
 
 First scan of the evaluation corpus (`corpus/corpus.csv`), at the pinned commits. Clone only
 (`corpus/clone_corpus.py`); nothing was installed or run. Servers are referred to by their row
-number in `corpus.csv` and their star stratum, not by name (see `corpus/SAMPLING.md`, section 6).
+number in `corpus.csv` and their star stratum, not by name (see `corpus/SAMPLING.md`, "Use of the repositories").
 Per-server reports stay in the git-ignored `scratch/results/`.
 
 **Disclosure: the scanner was tuned on this corpus.** The first pass (v0.0.1) found tools in only

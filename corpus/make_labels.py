@@ -6,7 +6,7 @@ One row per thing to judge, so a line of code that many tools reach is judged on
   R5             one row per server where it fired
 
 The file goes to scratch/labels/ (git-ignored): it names servers next to their findings (see
-corpus/SAMPLING.md, section 6). Rerunning keeps every verdict and comment already entered, so it
+corpus/SAMPLING.md, "Use of the repositories"). Rerunning keeps every verdict and comment already entered, so it
 is safe to regenerate. Rows whose finding disappeared are kept at the end, marked `stale`.
 
     python corpus/make_labels.py            # scratch/labels/labels-v<version>.csv
