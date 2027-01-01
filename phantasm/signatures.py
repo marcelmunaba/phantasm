@@ -7,10 +7,13 @@ Keys are resolved dotted call names (see index.resolve). Each entry has:
            url_controlled   the URL carries tool-argument data and its host is not fixed by a
                             literal prefix or a base_url (the model picks where to connect)
            not_local        the URL is not a literal localhost address
-           path_read        a file is opened for reading at a path carrying tool-argument data
+           path_read        a file is opened for reading at a path carrying tool-argument data, or
+                            at a path the user set up (environment variable, home directory; see
+                            origins.py)
            path_arg         the first argument (a path) carries tool-argument data
            by_method        generic request(method, url): GET/HEAD are checked as reads
                             (url_controlled -> R3), other methods as writes (not_local -> R4)
+  path   where the path is: "receiver" for p.read_text(); the default is the first argument
   http   true for HTTP calls: credentials passed in headers= or auth= also give R2
 """
 
@@ -30,6 +33,32 @@ CALL_THROUGH = {"asyncio.to_thread": 0, "anyio.to_thread.run_sync": 0,
 # The same, matched by method name when the receiver's type is unknown (event loops).
 CALL_THROUGH_METHODS = {"run_in_executor": 1}
 
+# --- private files and signed-in libraries (used by origins.py) ---------------------------
+
+# Words in a path or its environment variable that mark a file as the server's own.
+OWN_PATH_WORDS = {"config", "cfg", "settings", "cache", "token", "tokens", "credential", "credentials",
+                  "secret", "secrets", "log", "logs", "key", "keys", "prompt", "prompts", "template",
+                  "templates", "schema", "schemas", "cookie", "cookies"}
+# ... unless they are here: other programs' keys and logins are always private.
+SENSITIVE_PATH_WORDS = {"ssh", "aws", "gnupg", "kube", "netrc"}
+
+# An outside library's class counts as signed in when one of its login methods is called, or it
+# is created with one of these arguments or an environment variable named with one of these words.
+LOGIN_METHODS = {"login", "log_in", "sign_in", "authenticate"}
+LOGIN_ARGUMENTS = {"password", "token", "access_token", "refresh_token", "auth_token", "bot_token",
+                   "credentials", "session_token", "cookies"}
+LOGIN_WORDS = {"token", "password", "passwd", "cookie", "cookies", "session"}
+# Methods of a signed-in object that return no user data.
+NO_DATA_METHODS = LOGIN_METHODS | {"logout", "close", "aclose", "connect", "disconnect"}
+# Libraries covered by the signatures below: a call without one there is known to be harmless.
+KNOWN_LIBRARIES = {"requests", "httpx", "aiohttp", "redis", "git", "playwright", "aiofiles", "mcp", "fastmcp"}
+# Libraries whose login pays for a service rather than opening the user's data, MCP and web
+# frameworks (their tokens protect the server itself), and HTTP clients (own signatures below).
+NOT_ACCOUNT_LIBRARIES = {"openai", "anthropic", "huggingface_hub", "transformers", "replicate", "cohere",
+                         "mistralai", "groq", "google", "langchain", "langchain_openai", "litellm",
+                         "tavily", "mcp", "fastmcp", "starlette", "fastapi", "pydantic",
+                         "pydantic_settings", "uvicorn", "requests", "httpx", "aiohttp"}
+
 SIGNATURES: dict[str, dict] = {
     # --- mail: private (needs the user's login) and written by outsiders --------------
     "imaplib.IMAP4.login":        {"tags": {"R2"}, "why": "logs into the user's mailbox"},
@@ -48,6 +77,16 @@ SIGNATURES: dict[str, dict] = {
     "pathlib.Path.home":     {"tags": {"R2"}, "why": "reads from the home directory"},
     "os.path.expanduser":    {"tags": {"R2"}, "why": "reads from the home directory"},
     "open":                  {"tags": {"R2"}, "when": "path_read", "why": "reads a file at a model-chosen path"},
+    "io.open":               {"tags": {"R2"}, "when": "path_read", "why": "reads a file at a model-chosen path"},
+    "aiofiles.open":         {"tags": {"R2"}, "when": "path_read", "why": "reads a file at a model-chosen path"},
+    "zipfile.ZipFile":       {"tags": {"R2"}, "when": "path_read", "why": "reads a file at a model-chosen path"},
+    "tarfile.open":          {"tags": {"R2"}, "when": "path_read", "why": "reads a file at a model-chosen path"},
+    "pathlib.Path.open":       {"tags": {"R2"}, "when": "path_read", "path": "receiver",
+                                "why": "reads a file at a model-chosen path"},
+    "pathlib.Path.read_text":  {"tags": {"R2"}, "when": "path_read", "path": "receiver",
+                                "why": "reads a file at a model-chosen path"},
+    "pathlib.Path.read_bytes": {"tags": {"R2"}, "when": "path_read", "path": "receiver",
+                                "why": "reads a file at a model-chosen path"},
 
     # Redis holds the deployment's own data, like a local database. Connecting counts, as for
     # sqlite3; reads count too, for clients created where the connection call isn't followed.

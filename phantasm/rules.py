@@ -84,6 +84,9 @@ def check_r5(tools: list[Tool]) -> Finding | None:
     if same:
         message += "; same tool: " + ", ".join(
             f"{t.name} ({'+'.join(sorted(t.tag_set() & set(CAPABILITIES)))})" for t in same)
+    guessed = [tag for tag in CAPABILITIES if all(e.likely for t in providers[tag] for e in t.tags[tag])]
+    if guessed:
+        message += f"; only likely: {', '.join(guessed)}"
     # One piece of evidence per capability per providing tool, so the finding can be checked quickly.
     evidence = [t.tags[tag][0] for tag in CAPABILITIES for t in providers[tag]]
     return Finding("R5", None, message, evidence)
