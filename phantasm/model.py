@@ -18,9 +18,12 @@ class Evidence:
     code: str  # the source line, verbatim
     via: list[str] = field(default_factory=list)  # call chain, e.g. ["read_inbox", "_login"]
     note: str = ""  # why this line counts, e.g. "sends email"
+    could_be: list[str] = field(default_factory=list)  # for a lost trail: tags it might have added
+    likely: bool = False  # rests on a general rule (a signed-in library), not a known call
 
     def to_dict(self) -> dict:
-        return {"file": self.file, "line": self.line, "code": self.code, "via": self.via, "note": self.note}
+        return {"file": self.file, "line": self.line, "code": self.code, "via": self.via, "note": self.note,
+                "likely": self.likely}
 
 
 @dataclass
@@ -42,6 +45,7 @@ class Tool:
     handler: ast.AST | None = field(default=None, repr=False)
     enclosing: list[ast.AST] = field(default_factory=list, repr=False)
     tags: dict[str, list[Evidence]] = field(default_factory=dict)  # "R2" -> evidence
+    unfollowed: list[Evidence] = field(default_factory=list)  # calls that could matter but were lost
 
     def tag_set(self) -> set[str]:
         return set(self.tags)
@@ -54,6 +58,7 @@ class Tool:
             "file": self.file,
             "line": self.line,
             "tags": sorted(self.tags),
+            "unfollowed": [e.to_dict() for e in self.unfollowed],
         }
 
 

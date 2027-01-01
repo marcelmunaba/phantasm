@@ -27,6 +27,9 @@ EXPECTED_TOOLS = {
     # docs/examples/, demo_server.py and test_server.py are skipped; tools/_tests.py and the
     # pkg/benchmark/ subpackage ship; the BOM file parses
     "skipped_code": {"ping", "get_test_results", "run_benchmark"},
+    "saved_session": {"latest_sleep", "old_workouts", "profile_name", "units"},
+    "own_files": {"list_cities", "cached", "settings", "summarize", "temperature", "save_note", "read_note"},
+    "lost_trail": {"unknown_client", "by_name", "too_deep", "plain"},
 }
 
 

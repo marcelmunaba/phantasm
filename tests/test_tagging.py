@@ -28,6 +28,12 @@ EXPECTED_TAGS = {
     # wrap(fn)(args) is followed, three helpers deep; a Redis connection is R2
     "layered_client": {"search": {"R3"}, "cache_get": {"R2"}},
     "skipped_code": {"ping": set(), "get_test_results": set(), "run_benchmark": set()},
+    # a late-filled global, properties, a saved login and getattr on the signed-in client
+    "saved_session": {"latest_sleep": {"R2"}, "old_workouts": {"R2"}, "profile_name": {"R2"}, "units": set()},
+    # bundled files, own cache and settings, writes, and API keys for public data are not private
+    "own_files": {"list_cities": set(), "cached": set(), "settings": set(), "summarize": set(),
+                  "temperature": set(), "save_note": set(), "read_note": {"R2"}},
+    "lost_trail": {"unknown_client": set(), "by_name": set(), "too_deep": set(), "plain": set()},
 }
 
 
@@ -106,3 +112,87 @@ def test_depth_3_through_wrapper_records_chain(scan_fixture):
     ev = search.tags["R3"][0]
     assert ev.file == "ops.py"
     assert ev.via == ["search", "search", "_service", "_client"]
+
+
+def unfollowed(report, tool_name):
+    return [e.note for e in next(t for t in report.tools if t.name == tool_name).unfollowed]
+
+
+def test_signed_in_library_is_only_likely(scan_fixture):
+    report = scan_fixture("saved_session")
+    assert all(e.likely for e in evidence(report, "latest_sleep", "R2"))
+    assert not any(e.likely for e in evidence(report, "old_workouts", "R2"))
+
+
+def test_lost_trails_are_reported(scan_fixture):
+    report = scan_fixture("lost_trail")
+    assert unfollowed(report, "unknown_client") == ["no rule for plugins.load_backend()"]
+    assert unfollowed(report, "by_name") == ["method on `jobs` chosen at run time"]
+    assert unfollowed(report, "too_deep") == ["more than 3 calls deep"]
+    assert unfollowed(report, "plain") == []
+
+
+def test_library_without_a_rule_is_reported(scan_fixture):
+    assert unfollowed(scan_fixture("own_files"), "temperature") == \
+        ["no rule for weatherlib.WeatherClient"]
+
+
+@pytest.mark.parametrize("fixture", ["benign_calculator", "web_reader", "trifecta_mailer", "saved_session"])
+def test_followed_servers_report_nothing_lost(scan_fixture, fixture):
+    assert not any(t.unfollowed for t in scan_fixture(fixture).tools)
+
+
+def _scan_source(tmp_path, body):
+    from phantasm.cli import scan
+    (tmp_path / "server.py").write_text(
+        "import hashlib, os\nfrom pathlib import Path\nfrom mcp.server.fastmcp import FastMCP\n"
+        "mcp = FastMCP('x')\n" + body)
+    return scan(tmp_path)
+
+
+@pytest.mark.parametrize("path, private", [
+    ('Path(os.environ["NOTES_DIR"]) / "inbox"', True),
+    ('Path(os.environ["COOKIE_FILE"])', False),
+    ('Path.home() / "Documents" / "a.txt"', True),
+    ('Path("~/.ssh/config").expanduser()', True),
+    ('Path(".env")', True),
+    ('Path("~/.myserver/state.json").expanduser()', False),
+    ('Path(os.environ["CACHE_DIR"]) / "a.txt"', False),
+    ('Path(__file__).parent / "a.txt"', False),
+    ('Path("/var/cache") / hashlib.sha256(q.encode()).hexdigest()', False),
+    ('Path("/srv") / q', True),
+])
+def test_which_paths_are_private(tmp_path, path, private):
+    report = _scan_source(tmp_path, f"P = None\n@mcp.tool()\ndef t(q: str):\n    'd'\n"
+                                    f"    p = {path}\n    return p.read_text()\n")
+    reads = [e for e in report.tools[0].tags.get("R2", []) if "read_text" in e.code]
+    assert bool(reads) is private
+
+
+def test_fixed_file_in_a_configurable_folder_is_unclear(tmp_path):
+    report = _scan_source(tmp_path, "@mcp.tool()\ndef t():\n    'd'\n"
+                                    "    return (Path(os.environ['DATA_DIR']) / 'state.json').read_text()\n")
+    assert "R2" not in report.tools[0].tags
+    assert unfollowed(report, "t") == ["unclear whose file this is"]
+
+
+@pytest.mark.parametrize("url, chosen", [('f"{BASE}/items/{q}"', False), ('f"{q}/items"', True), ('q', True)])
+def test_host_from_the_server_setup_is_not_model_chosen(tmp_path, url, chosen):
+    report = _scan_source(tmp_path, "import httpx\nBASE = os.environ['URL']\n@mcp.tool()\ndef t(q: str):\n"
+                                    f"    'd'\n    url = {url}\n    return httpx.get(url).text\n")
+    assert ("R3" in report.tools[0].tags) is chosen
+
+
+def test_r5_says_when_a_capability_is_only_likely(tmp_path):
+    report = _scan_source(tmp_path, """
+import requests
+from cloudlib import Cloud
+c = Cloud(password=os.environ["P"])
+@mcp.tool()
+def t(url: str):
+    "d"
+    requests.post("https://x.example/a", json={"u": url})
+    return c.list_files(), requests.get(url).text
+""")
+    r5 = next(f for f in report.findings if f.rule == "R5")
+    assert "only likely: R2" in r5.message

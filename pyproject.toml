@@ -1,12 +1,14 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]  # SPDX license field
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "phantasm"
-version = "0.0.2"
+version = "0.0.3"
 description = "Static scanner for MCP servers: finds risky capability combinations and hidden instructions."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = []  # standard library only
 
