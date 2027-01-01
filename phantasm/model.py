@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .review import Review
 
 # Capability tags a tool can carry. R1 and R5 are rules, not per-tool tags.
 CAPABILITIES = ("R2", "R3", "R4")
@@ -98,6 +102,7 @@ class ServerReport:
     errors: list[str] = field(default_factory=list)  # e.g. "tools not found", syntax errors
     commit: str | None = None  # git commit of the scanned repo, if it is a git checkout
     scanner_version: str = ""
+    review: Review | None = None  # a local model's guesses, if asked for; never part of the findings
 
     @property
     def rules_fired(self) -> set[str]:
@@ -116,4 +121,5 @@ class ServerReport:
             "tools": [t.to_dict() for t in self.tools],
             "findings": [f.to_dict() for f in self.findings],
             "errors": self.errors,
+            **({"review": self.review.to_dict()} if self.review else {}),
         }
