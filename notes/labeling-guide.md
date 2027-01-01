@@ -104,22 +104,16 @@ data no outsider controls (numbers, prices, metadata, the server's own records).
 
 ## R4: sends data out
 
-*Suggested tightening of the README draft.* `true` when the model can put data into something
-that leaves the host **and** at least one of these holds:
-- the destination is model-chosen (an attacker could receive it);
-- the data lands where other people can read it (email, chat, issues, comments, posts, shared or
-  public storage);
-- the request writes or acts on a remote service for the user (create, update, delete, send).
+**Decided:** the README definition applies. `true` when the handler sends data off the host: an
+HTTP request with a body, or with tool arguments in the URL, to a non-local host; email or chat
+messages; comments or issues; writes to shared or public storage. A search sent by POST counts
+when it carries the model's search text, even if the service is fixed and only reads.
 
-`false` when:
-- the request carries no model-influenced data (a fixed body, a token request);
-- it is a read-only query to a fixed service that happens to use POST (search or GraphQL reads);
-- the host is local (localhost, a socket, a local app's API).
+`false` when the host is local (localhost, a socket, a local app's API), or the request reads a
+fixed URL with no tool arguments.
 
-The README draft counts every request with a body to a non-local host. The tightening above asks
-whether data could leave to someone who can use it, which is what R5 is about. If you adopt it,
-update the README definition when the labels are published; if not, label by the draft and drop
-this section.
+*Open:* a POST whose body is fixed and carries no tool data (e.g. a count query). Decide before
+labeling those rows.
 
 Data sent in a GET's URL to a model-chosen host is also a way out. The scanner tags that as R3,
 not R4, so there's no R4 row for it: note "also R4 via URL" in the R3 row's comment, for the

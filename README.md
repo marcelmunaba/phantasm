@@ -4,7 +4,9 @@
 
 MCP tool scanner - find the invisible intentions in your agent's tools.
 
-> **Status:** in development. Python servers only. Tool extraction, R2–R4 tagging and the R1 and R5 rules work on hand-made test servers and have had a first pass over the 50-server evaluation corpus ([notes](notes/scan-1.md)); precision is not measured yet.
+> **Status: alpha (v0.0.3).** Python servers only. Findings are leads to review, not verdicts. Precision is not known yet: hand-validation has covered 13 of 135 call sites, all from v0.0.2. There, all 5 R1 and both R5 findings on the [50-server corpus](notes/scan-1.md) were false positives, so treat those two rules as experimental. v0.0.3 changed what R2–R5 find ([notes](notes/scan-2.md)) and has not been labeled. The scanner was also tuned on this corpus.
+>
+> **No findings does not mean safe.** Phantasm can miss data access it can't follow. Where it notices, it marks the line with `?` and calls the scan incomplete, but it won't notice every case.
 
 ## What it is
 
@@ -16,13 +18,22 @@ Phantasm is a static scanner for [MCP](https://modelcontextprotocol.io) servers.
 pip install -e '.[dev]'
 phantasm scan path/to/server-repo          # text summary
 phantasm scan path/to/server-repo --json   # machine-readable report
+phantasm scan path/to/server-repo --color always | less -R   # keep colors in a pager
 ```
 
 Exit codes: `0` no R5, `1` R5 fired, `2` scan error or no tools found.
 
+Reading the output:
+
+- **`likely`**: matched by a general rule, such as an outside library signed in as the user.
+- **`?` (not followed)**: the scanner lost the trail at a call that could matter. Check it by hand.
+- **`via`**: the calls from a tool to that line.
+
+Colors turn off when the output is piped or `NO_COLOR` is set.
+
 ## Why another scanner
 
-Existing tools cover tool poisoning, permissions and taint flows (see [Related work](#related-work)). Phantasm adds a per-server combined-capability check (private data, untrusted input and outbound actions together) and measures per-rule precision by hand on a public corpus.
+Existing tools cover tool poisoning, permissions and taint flows (see [Related work](#related-work)). Phantasm adds a per-server combined-capability check (private data, untrusted input and outbound actions together) and is being evaluated for per-rule precision, by hand, on a public corpus.
 
 ## Related work
 
@@ -42,6 +53,17 @@ Existing tools cover tool poisoning, permissions and taint flows (see [Related w
 | R5 | R2 + R3 + R4 in one server (the "lethal trifecta") |
 | R6 | Dangerous sinks (shell, eval, arbitrary file write) |
 
+## Planned: local AI review
+
+Some code can't be followed by fixed rules. A later version will be able to ask a language model about exactly those places:
+
+- **Optional and local.** Off by default. It talks to a model runner on your own machine, such as Ollama, through one small interface, so other runners can be added. Scanned code stays on your machine.
+- **Only the gaps.** The model sees the lines marked `?` and the code around them, not the whole repo. The rules stay the main scan.
+- **Marked as a guess.** Its answers are shown as `likely`, with the file and line, and never remove a finding made by a rule.
+- **Scanned code is untrusted.** A malicious server can plant text meant to steer the model. The model gets no tools, and its answer must fit a fixed format.
+
+It will be measured on the same hand labels as the rules.
+
 ## Rule definitions (draft)
 
 The unit of analysis is a server's **tool handlers**: functions registered as MCP tools (for example `@mcp.tool`, `server.tool(...)` or a `tools/call` request handler) plus the code they call inside the same repository.
@@ -55,7 +77,7 @@ These are first drafts. Each one gets tightened by hand-labeling real servers be
 
 ## Evaluation corpus
 
-Precision is measured on a fixed sample of 50 public Python MCP servers from GitHub, taken on 2026-11-28. In short:
+Precision is being measured on a fixed sample of 50 public Python MCP servers from GitHub, taken on 2026-11-28. In short:
 
 1. **Search.** GitHub repository search for `mcp server` in the name or description, and the topics `mcp-server`, `mcp` and `model-context-protocol`. Only repos whose primary language is Python, that aren't forks or archived, and that were pushed to since 2026-05-28.
 2. **Exclude.** Repos with fewer than 10 stars or over 300 MB; the MCP project's own reference servers; the FastMCP framework; and repos whose name or description marks them as something other than an installable server (lists, templates, tutorials, demos, clients, SDKs, proxies and similar).
@@ -70,3 +92,7 @@ Findings are labeled by hand per call site, following [`notes/labeling-guide.md`
 ## Safety
 
 Phantasm only reads code. It never installs or runs the servers it scans.
+
+## License
+
+[MIT](LICENSE)
