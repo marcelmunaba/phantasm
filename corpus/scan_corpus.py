@@ -1,7 +1,7 @@
 """Scan every cloned corpus server and write one JSON report each, plus a summary table.
 
 Reports go to scratch/results/ (git-ignored): they name servers next to their findings, which
-are not published before maintainers have been contacted (see corpus/SAMPLING.md, section 6).
+are not published before maintainers have been contacted (see corpus/SAMPLING.md, "Use of the repositories").
 
     python corpus/scan_corpus.py
 """
